@@ -1,0 +1,38 @@
+# Example mapping configuration for `mieeg2bids convert`.
+#
+# Each rule matches source files with a regular expression (re.search) applied to the file's
+# path relative to the source directory. Named groups are referenced as {group} in `entities`.
+# `sub` and `task` are required; `ses` and `run` are optional.
+dataset:
+  name: Example dataset
+  authors: [A. Researcher]
+  license: CC0
+
+rules:
+  - name: scalp-eeg
+    pattern: '^eeg/S(?P<subject>\d+)_(?P<task>[a-z]+)_raw\.fif$'
+    datatype: eeg
+    entities: {sub: '{subject}', task: '{task}'}
+
+  - name: intracranial-eeg
+    pattern: '^ieeg/S(?P<subject>\d+)_(?P<task>[a-z]+)_raw\.fif$'
+    datatype: ieeg
+    entities: {sub: '{subject}', task: '{task}'}
+
+  - name: squid-meg
+    pattern: '^meg/S(?P<subject>\d+)_(?P<task>[a-z]+)_raw\.fif$'
+    datatype: meg
+    entities: {sub: '{subject}', task: '{task}'}
+
+  # Cerca OPM-MEG: one folder per recording holding the .cMEG file and its companion files
+  # (<name>_meg.json and <name>_channels.tsv are required, <name>_HelmConfig.tsv is optional).
+  - name: cerca-opm
+    pattern: '^cerca/S(?P<subject>\d+)_(?P<task>[a-z]+)/.*_meg\.cMEG$'
+    datatype: meg
+    entities: {sub: '{subject}', task: '{task}'}
+    # reader_options: {layout: /path/to/HelmConfig.tsv}   # when the recording has none
+
+participants:
+  "01": {age: 30, sex: F}
+
+event_names: {stim: 1, resp: 2}
