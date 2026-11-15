@@ -27,6 +27,10 @@ packages = ["src/mieeg2bids"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "datasets: downloads example data with mne.datasets (needs network; skipped if the download fails)",
+    "large_dataset: needs a large download, only run with --large-datasets",
+]
 
 [tool.ruff]
 line-length = 100

@@ -5,15 +5,15 @@ Let users describe, without writing code, how minimally structured source files 
 ## ADDED Requirements
 
 ### Requirement: Declarative mapping configuration
-The system SHALL read a configuration file that defines, for source files matched by glob or regular-expression patterns, the BIDS subject, session, task, acquisition and run entities, the datatype, and dataset-level metadata (name, authors, license, BIDS version).
+The system SHALL read a configuration file whose rules each assign a datatype to the source files they select, and whose regular expression is the single place that maps source files to BIDS entities: its named capture groups `subject` and `task` (required) and `session` and `run` (optional) provide the entities. The configuration SHALL also carry dataset-level metadata (name, authors, license, BIDS version). The extraction rules, precedence and validation of entities are specified by the `entity-regex-config` capability of the `regex-entity-config` change.
 
-#### Scenario: Entities extracted from path
-- **WHEN** a pattern captures `S(\d+)` from a filename and maps it to the subject entity
-- **THEN** the recording is assigned that subject label in the BIDS output
+#### Scenario: Entities extracted from the file path
+- **WHEN** a rule's regex contains the group `(?P<subject>\d+)` and matches `S01_rest_raw.fif`
+- **THEN** the recording is assigned subject `01` in the BIDS output
 
 #### Scenario: Invalid configuration
-- **WHEN** the configuration is malformed or references an unknown entity
-- **THEN** the system exits before converting anything with an error identifying the offending entry
+- **WHEN** the configuration is malformed, a regex does not compile, or a regex uses an unknown capture group
+- **THEN** the system exits before converting anything with an error identifying the offending rule
 
 ### Requirement: Unmapped and ambiguous files
 The system SHALL report source files that match no rule and files that match more than one rule, and MUST NOT convert either silently.

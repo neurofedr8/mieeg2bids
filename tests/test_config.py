@@ -15,34 +15,66 @@ def test_valid_config(config_path):
     assert cfg.dataset.name == "Test dataset"
 
 
-def test_unknown_entity(tmp_path):
-    p = write(tmp_path, "rules:\n- {name: a, pattern: x, datatype: eeg, entities: {sub: '1', task: t, foo: 'x'}}\n")
-    with pytest.raises(ConfigError, match="unknown entities"):
+def rule(regex, extra=""):
+    return f"rules:\n- {{name: a, datatype: eeg, regex: '{regex}'{extra}}}\n"
+
+
+def test_unknown_group(tmp_path):
+    p = write(tmp_path, rule("(?P<subject>a)(?P<task>b)(?P<acq>c)"))
+    with pytest.raises(ConfigError, match=r"unknown capture group.*acq"):
         load_config(p)
 
 
-def test_missing_required_entity(tmp_path):
-    p = write(tmp_path, "rules:\n- {name: a, pattern: x, datatype: eeg, entities: {sub: '1'}}\n")
-    with pytest.raises(ConfigError, match="task"):
+@pytest.mark.parametrize("missing", ["subject", "task"])
+def test_missing_required_group(tmp_path, missing):
+    groups = {"subject": "(?P<subject>a)", "task": "(?P<task>b)"}
+    groups.pop(missing)
+    p = write(tmp_path, rule("".join(groups.values())))
+    with pytest.raises(ConfigError, match=f"rule 'a': regex lacks the '{missing}' group"):
         load_config(p)
 
 
 def test_bad_regex(tmp_path):
-    p = write(tmp_path, "rules:\n- {name: a, pattern: '(', datatype: eeg, entities: {sub: '1', task: t}}\n")
-    with pytest.raises(ConfigError, match="invalid regex"):
-        load_config(p)
-
-
-def test_template_refers_to_missing_group(tmp_path):
-    p = write(tmp_path, "rules:\n- {name: a, pattern: x, datatype: eeg, entities: {sub: '{s}', task: t}}\n")
-    with pytest.raises(ConfigError, match="group 's'"):
-        load_config(p)
+    with pytest.raises(ConfigError, match="rule 'a': invalid regex"):
+        load_config(write(tmp_path, rule("(")))
 
 
 def test_bad_datatype(tmp_path):
-    p = write(tmp_path, "rules:\n- {name: a, pattern: x, datatype: foo, entities: {sub: '1', task: t}}\n")
+    p = write(tmp_path, "rules:\n- {name: a, datatype: foo}\n")
     with pytest.raises(ConfigError, match="datatype"):
         load_config(p)
+
+
+def test_old_template_fields_rejected(tmp_path):
+    p = write(tmp_path, "rules:\n- {name: a, datatype: eeg, pattern: x, entities: {sub: '1'}}\n")
+    with pytest.raises(ConfigError, match="Extra inputs"):
+        load_config(p)
+
+
+REGEX = r"^S(?P<subject>\d+)_(?P<task>[a-z]+)"
+
+
+def test_example_passes(tmp_path):
+    ex = ", examples: [{file: S01_rest.fif, entities: {subject: '01', task: rest}}]"
+    assert load_config(write(tmp_path, rule(REGEX, ex))).rules[0].examples
+
+
+def test_example_mismatch_shows_expected_and_actual(tmp_path):
+    ex = ", examples: [{file: S01_rest.fif, entities: {subject: '02', task: rest}}]"
+    with pytest.raises(ConfigError, match=r"expected \{'sub': '02'.*\{'sub': '01'"):
+        load_config(write(tmp_path, rule(REGEX, ex)))
+
+
+def test_example_that_does_not_match(tmp_path):
+    ex = ", examples: [{file: other.fif, entities: {subject: '01', task: rest}}]"
+    with pytest.raises(ConfigError, match="no match"):
+        load_config(write(tmp_path, rule(REGEX, ex)))
+
+
+def test_example_unknown_entity(tmp_path):
+    ex = ", examples: [{file: S01_rest.fif, entities: {foo: '01'}}]"
+    with pytest.raises(ConfigError, match="unknown entity"):
+        load_config(write(tmp_path, rule(REGEX, ex)))
 
 
 def test_malformed_file(tmp_path):

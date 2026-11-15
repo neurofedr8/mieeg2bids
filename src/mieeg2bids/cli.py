@@ -6,8 +6,9 @@ import argparse
 import sys
 from pathlib import Path
 
-from .config import ConfigError, load_config
+from .config import DATATYPES, Config, ConfigError, load_config
 from .convert import convert, format_plan, run_validator
+from .datatype import IEEG_CHOICES
 from .planner import make_plan
 
 
@@ -19,7 +20,25 @@ def build_parser() -> argparse.ArgumentParser:
     conv = sub.add_parser("convert", help="convert a source directory to a BIDS dataset")
     conv.add_argument("source", type=Path, help="source directory with raw recordings")
     conv.add_argument("output", type=Path, help="BIDS dataset directory to write")
-    conv.add_argument("-c", "--config", type=Path, required=True, help="YAML mapping config")
+    conv.add_argument(
+        "--regex",
+        help="regex searched in each recording's path relative to SOURCE; selects the files and "
+        "maps its named groups (subject, task, optional session, run) to BIDS entities. "
+        "Without --regex and --config, sub-/ses-/task-/run- tokens in filenames are used",
+    )
+    conv.add_argument(
+        "--datatype", choices=DATATYPES,
+        help="BIDS datatype for every recording (default: inferred from the channel types)",
+    )
+    conv.add_argument(
+        "--ieeg-type", choices=IEEG_CHOICES,
+        help="with --datatype ieeg: what the channels typed 'eeg' really are",
+    )
+    conv.add_argument(
+        "-c", "--config", type=Path,
+        help="optional YAML config for participants, event names, several rules, reader "
+        "options and dataset metadata; --regex replaces its rules",
+    )
     conv.add_argument("--dry-run", action="store_true",
                       help="print the planned source -> BIDS paths and write nothing")
     conv.add_argument("--overwrite", action="store_true", help="replace existing BIDS outputs")
@@ -28,9 +47,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.ieeg_type and args.datatype != "ieeg":
+        parser.error("--ieeg-type requires --datatype ieeg")
     try:
-        config = load_config(args.config)
+        base = load_config(args.config) if args.config else Config()
+        if args.regex is not None and base.rules:
+            print("note: --regex replaces the rules of the configuration file", file=sys.stderr)
+        config = base.with_options(
+            regex=args.regex, datatype=args.datatype, ieeg_type=args.ieeg_type
+        )
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

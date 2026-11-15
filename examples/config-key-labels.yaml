@@ -1,0 +1,13 @@
+# Source filenames already carry BIDS-style tokens, e.g.
+#   sub-01_ses-02_task-rest_run-3_raw.fif        task-rest_sub-01_run-1.fif.gz
+# A rule without `regex` reads sub-, ses-, task- and run- tokens from the filename (any order,
+# other tokens such as `raw` or `tsss` are ignored; parent folders are not consulted).
+# `sub-` and `task-` are required, `ses-` and `run-` optional.
+# Without a regex a rule selects every recording, so use one rule per datatype only when the
+# source holds a single datatype; otherwise write a `regex` per rule to tell them apart.
+dataset:
+  name: Key-label example
+
+rules:
+  - name: eeg
+    datatype: eeg

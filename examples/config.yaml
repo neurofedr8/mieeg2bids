@@ -1,8 +1,10 @@
 # Example mapping configuration for `mieeg2bids convert`.
 #
-# Each rule matches source files with a regular expression (re.search) applied to the file's
-# path relative to the source directory. Named groups are referenced as {group} in `entities`.
-# `sub` and `task` are required; `ses` and `run` are optional.
+# Each rule's `regex` is searched in the file's path relative to the source directory. It both
+# selects the files of the rule and maps them to BIDS entities through its named groups:
+# `subject` and `task` are required, `session` and `run` are optional. A rule without `regex`
+# reads sub-/ses-/task-/run- tokens from the filename instead (e.g. sub-01_task-rest_run-2.fif).
+# `examples` are checked when the configuration loads.
 dataset:
   name: Example dataset
   authors: [A. Researcher]
@@ -10,26 +12,24 @@ dataset:
 
 rules:
   - name: scalp-eeg
-    pattern: '^eeg/S(?P<subject>\d+)_(?P<task>[a-z]+)_raw\.fif$'
+    regex: '^eeg/S(?P<subject>\d+)_(?P<task>[a-z]+)_raw\.fif$'
     datatype: eeg
-    entities: {sub: '{subject}', task: '{task}'}
+    examples:
+      - {file: eeg/S01_rest_raw.fif, entities: {subject: '01', task: rest}}
 
   - name: intracranial-eeg
-    pattern: '^ieeg/S(?P<subject>\d+)_(?P<task>[a-z]+)_raw\.fif$'
+    regex: '^ieeg/S(?P<subject>\d+)_(?P<task>[a-z]+)_raw\.fif$'
     datatype: ieeg
-    entities: {sub: '{subject}', task: '{task}'}
 
   - name: squid-meg
-    pattern: '^meg/S(?P<subject>\d+)_(?P<task>[a-z]+)_raw\.fif$'
+    regex: '^meg/S(?P<subject>\d+)_(?P<task>[a-z]+)_raw\.fif$'
     datatype: meg
-    entities: {sub: '{subject}', task: '{task}'}
 
   # Cerca OPM-MEG: one folder per recording holding the .cMEG file and its companion files
   # (<name>_meg.json and <name>_channels.tsv are required, <name>_HelmConfig.tsv is optional).
   - name: cerca-opm
-    pattern: '^cerca/S(?P<subject>\d+)_(?P<task>[a-z]+)/.*_meg\.cMEG$'
+    regex: '^cerca/S(?P<subject>\d+)_(?P<task>[a-z]+)/.*_meg\.cMEG$'
     datatype: meg
-    entities: {sub: '{subject}', task: '{task}'}
     # reader_options: {layout: /path/to/HelmConfig.tsv}   # when the recording has none
 
 participants:

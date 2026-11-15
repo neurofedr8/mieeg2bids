@@ -85,15 +85,15 @@ def test_bad_file_reported_others_convert(source, config_path, tmp_path, capsys)
     out = tmp_path / "bids"
     assert run(source, out, config_path) == 1
     text = capsys.readouterr().out
-    assert "failed" in text and "S03_rest_raw.fif" in text
+    assert "S03_rest_raw.fif" in text and "cannot read" in text  # caught while planning
     assert (out / "sub-01/eeg/sub-01_task-rest_eeg.json").exists()
 
 
 def test_collision_writes_nothing(source, config_path, tmp_path):
     cfg = tmp_path / "c.yaml"
     cfg.write_text(
-        "rules:\n- {name: a, pattern: '^eeg/.*S(?P<s>\\d+)_(?P<t>[a-z]+)_raw', datatype: eeg,"
-        " entities: {sub: '{s}', task: '{t}'}}\n"
+        "rules:\n- {name: a, datatype: eeg,"
+        " regex: '^eeg/.*S(?P<subject>\\d+)_(?P<task>[a-z]+)_raw'}\n"
     )
     (source / "eeg" / "S01_rest_raw.fif").rename(source / "eeg" / "A_S01_rest_raw.fif")
     make_raw("eeg").save(source / "eeg" / "B_S01_rest_raw.fif")

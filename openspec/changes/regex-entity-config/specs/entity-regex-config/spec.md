@@ -5,7 +5,7 @@ Derive the BIDS subject, session, task and run of each recording from file heade
 ## ADDED Requirements
 
 ### Requirement: Regex with named capture groups
-The system SHALL accept in a mapping rule a regular expression with named capture groups `subject`, `task`, `session` and `run`, where `subject` and `task` are required and `session` and `run` are optional, and SHALL apply it to the source file name.
+The system SHALL accept in a mapping rule a regular expression with named capture groups `subject`, `task`, `session` and `run`, where `subject` and `task` are required and `session` and `run` are optional, and SHALL apply it to the file's path relative to the source directory, so that the regex both selects the files of the rule and extracts their entities.
 
 #### Scenario: All groups captured
 - **WHEN** the regex `^S(?P<subject>\d+)_(?P<session>\d+)_(?P<task>[a-z]+)_(?P<run>\d+)\.` is applied to `S12_02_rest_1.edf`
@@ -56,11 +56,11 @@ The system SHALL validate captured values as BIDS labels (alphanumeric; `run` an
 - **THEN** the file is reported with an invalid subject label and is not converted
 
 ### Requirement: No match
-The system SHALL report a file assigned to a rule whose regex does not match, and MUST NOT convert it.
+The system SHALL report a recording whose relative path matches no rule's regex, and MUST NOT convert it.
 
 #### Scenario: Regex does not match
-- **WHEN** the file name does not match the rule's regex
-- **THEN** the file is listed as unparseable in dry-run and the report
+- **WHEN** the file's relative path does not match any rule's regex
+- **THEN** the file is listed as unmapped in dry-run and the report
 
 ### Requirement: Key-label default extraction
 When a mapping rule defines no regex, the system SHALL extract `subject`, `session`, `task` and `run` from underscore-separated `key-label` tokens (`sub-`, `ses-`, `task-`, `run-`) in the filename, regardless of token order and of any other tokens, suffixes or extensions.
@@ -92,7 +92,7 @@ The system SHALL report a file in which the same key-label entity appears more t
 - **THEN** the file is reported as ambiguous and not converted
 
 ### Requirement: Filename only
-The system SHALL derive filename-based entities from the filename, not from parent directory names or file contents.
+The system SHALL derive key-label entities from the filename, not from parent directory names or file contents. A rule's regex acts on the relative path, so only a regex that the user writes to include a directory can use directory names.
 
 #### Scenario: Directory name ignored
 - **WHEN** the file is in a folder `sub-99/` but the filename says `sub-01_task-rest`

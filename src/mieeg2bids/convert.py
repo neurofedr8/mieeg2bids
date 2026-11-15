@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import json
 import shutil
 import subprocess
 import warnings
@@ -13,10 +12,16 @@ from pathlib import Path
 import mne
 import numpy as np
 from mne.io.constants import FIFF
-from mne_bids import BIDSPath, make_dataset_description, update_sidecar_json, write_raw_bids
+from mne_bids import BIDSPath, update_sidecar_json, write_raw_bids
 
 from .config import Config
 from .manifest import Manifest, fingerprint
+from .placeholders import (
+    describe_participant_columns,
+    ensure_dataset_files,
+    files_with_placeholders,
+    preserve_existing,
+)
 from .planner import PlanItem
 from .readers import ReaderError, read_recording
 
@@ -24,7 +29,7 @@ from .readers import ReaderError, read_recording
 @dataclass
 class Outcome:
     source: str
-    status: str  # converted | skipped | failed | unmapped | ambiguous | invalid | collision
+    status: str  # converted|skipped|failed|unmapped|ambiguous|conflict|invalid|collision
     target: str | None = None
     detail: str = ""
 
@@ -33,13 +38,14 @@ class Outcome:
 class Report:
     outcomes: list[Outcome] = field(default_factory=list)
     validation: str = "not requested"
+    placeholders: list[str] = field(default_factory=list)
 
     def count(self, status: str) -> int:
         return sum(o.status == status for o in self.outcomes)
 
     @property
     def exit_code(self) -> int:
-        bad = {"failed", "ambiguous", "invalid", "collision"}
+        bad = {"failed", "ambiguous", "conflict", "invalid", "collision"}
         return int(any(o.status in bad for o in self.outcomes))
 
     def render(self) -> str:
@@ -47,11 +53,13 @@ class Report:
                  + (f"  [{o.detail}]" if o.detail else "") for o in self.outcomes]
         summary = ", ".join(
             f"{self.count(s)} {s}" for s in
-            ("converted", "skipped", "failed", "unmapped", "ambiguous", "invalid", "collision")
+            ("converted", "skipped", "failed", "unmapped", "ambiguous", "conflict", "invalid", "collision")
             if self.count(s)
         ) or "nothing to do"
         lines.append(f"\nSummary: {summary}")
         lines.append(f"Validation: {self.validation}")
+        if self.placeholders:
+            lines.append("Placeholders to complete: " + ", ".join(self.placeholders))
         return "\n".join(lines)
 
 
@@ -59,7 +67,8 @@ def format_plan(items: list[PlanItem]) -> str:
     rows = []
     for item in items:
         target = item.bids_rel or "-"
-        note = f"  [{'; '.join(item.problems)}]" if item.problems else ""
+        messages = item.problems + item.notes
+        note = f"  [{'; '.join(messages)}]" if messages else ""
         rows.append(f"{item.status:<10} {item.rel} -> {target}{note}")
     return "\n".join(rows)
 
@@ -127,25 +136,13 @@ def _write_participants_extras(root: Path, config: Config) -> None:
         writer = csv.DictWriter(fh, fieldnames=fields, delimiter="\t")
         writer.writeheader()
         writer.writerows(rows)
-
-
-def convert(
+def _convert(
     items: list[PlanItem], config: Config, output: Path, *, overwrite: bool = False
 ) -> Report:
     report = Report()
     output.mkdir(parents=True, exist_ok=True)
     manifest = Manifest(output)
-    description = output / "dataset_description.json"
-    if not description.exists():
-        info = config.dataset
-        make_dataset_description(
-            path=output, name=info.name, authors=info.authors or None,
-            data_license=info.license, dataset_type="raw", overwrite=True,
-        )
-        if info.bids_version:
-            data = json.loads(description.read_text())
-            data["BIDSVersion"] = info.bids_version
-            description.write_text(json.dumps(data, indent=4) + "\n")
+    ensure_dataset_files(output, config)
 
     for item in items:
         if not item.ok:
@@ -158,6 +155,12 @@ def convert(
                 report.outcomes.append(Outcome(item.rel, "skipped", target, "already converted"))
                 continue
             raw = read_recording(item.source, item.reader, item.reader_options)
+            if item.retype:
+                raw.set_channel_types({
+                    name: item.retype
+                    for name, kind in zip(raw.ch_names, raw.get_channel_types(), strict=True)
+                    if kind == "eeg"
+                })
             event_id = _event_id(raw, config)
             kwargs = {}
             if raw.preload:  # in-memory data (e.g. Cerca): MNE-BIDS needs an explicit format
@@ -174,7 +177,7 @@ def convert(
                 )
             _annotate_cerca_sidecar(raw, _bids_path(item, output))
             manifest.record(item.rel, fp, target)
-            report.outcomes.append(Outcome(item.rel, "converted", target))
+            report.outcomes.append(Outcome(item.rel, "converted", target, "; ".join(item.notes)))
         except FileExistsError as exc:
             report.outcomes.append(Outcome(item.rel, "skipped", target, f"exists: {exc}"))
         except ReaderError as exc:
@@ -183,7 +186,20 @@ def convert(
             report.outcomes.append(Outcome(item.rel, "failed", target, f"{type(exc).__name__}: {exc}"))
 
     _write_participants_extras(output, config)
+    extra_columns = sorted({k for attrs in config.participants.values() for k in attrs})
+    if (output / "participants.tsv").exists():
+        describe_participant_columns(output, extra_columns)
     manifest.save()
+    return report
+
+
+def convert(
+    items: list[PlanItem], config: Config, output: Path, *, overwrite: bool = False
+) -> Report:
+    """Convert planned items; dataset-level files edited by the user are never changed."""
+    with preserve_existing(output):
+        report = _convert(items, config, output, overwrite=overwrite)
+    report.placeholders = files_with_placeholders(output)
     return report
 
 

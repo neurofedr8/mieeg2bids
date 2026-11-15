@@ -97,9 +97,8 @@ def test_channel_count_mismatch(tmp_path):
 CFG = """
 rules:
   - name: cerca
-    pattern: '^S(?P<s>\\d+)_(?P<t>[a-z]+)/.*_meg\\.cMEG$'
+    regex: '^S(?P<subject>\\d+)_(?P<task>[a-z]+)/.*_meg\\.cMEG$'
     datatype: meg
-    entities: {sub: '{s}', task: '{t}'}
 """
 
 

@@ -39,17 +39,14 @@ dataset:
   license: CC0
 rules:
   - name: eeg
-    pattern: '^eeg/S(?P<subject>\\d+)_(?P<task>[a-z]+)_raw\\.fif$'
+    regex: '^eeg/S(?P<subject>\\d+)_(?P<task>[a-z]+)_raw\\.fif$'
     datatype: eeg
-    entities: {sub: '{subject}', task: '{task}'}
   - name: ieeg
-    pattern: '^ieeg/S(?P<subject>\\d+)_(?P<task>[a-z]+)_raw\\.fif$'
+    regex: '^ieeg/S(?P<subject>\\d+)_(?P<task>[a-z]+)_raw\\.fif$'
     datatype: ieeg
-    entities: {sub: '{subject}', task: '{task}'}
   - name: meg
-    pattern: '^meg/S(?P<subject>\\d+)_(?P<task>[a-z]+)_raw\\.fif$'
+    regex: '^meg/S(?P<subject>\\d+)_(?P<task>[a-z]+)_raw\\.fif$'
     datatype: meg
-    entities: {sub: '{subject}', task: '{task}'}
 participants:
   "01": {age: 30, sex: F}
 event_names: {stim: 1, resp: 2}
@@ -61,3 +58,19 @@ def config_path(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_text(CONFIG_YAML)
     return path
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--large-datasets", action="store_true",
+        help="also run tests that download large MNE datasets (e.g. somato, ~600 MB)",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--large-datasets"):
+        return
+    skip = pytest.mark.skip(reason="large dataset download: pass --large-datasets to run")
+    for item in items:
+        if "large_dataset" in item.keywords:
+            item.add_marker(skip)
