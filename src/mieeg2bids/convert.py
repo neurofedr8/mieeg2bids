@@ -21,6 +21,7 @@ from .placeholders import (
     ensure_dataset_files,
     files_with_placeholders,
     preserve_existing,
+    readmes,
 )
 from .planner import PlanItem
 from .readers import ReaderError, read_recording
@@ -173,7 +174,8 @@ def _convert(
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 write_raw_bids(
-                    raw, _bids_path(item, output), overwrite=overwrite, verbose="error", **kwargs
+                    raw, _bids_path(item, output), overwrite=overwrite, verbose="error",
+                    readme=not readmes(output), **kwargs
                 )
             _annotate_cerca_sidecar(raw, _bids_path(item, output))
             manifest.record(item.rel, fp, target)

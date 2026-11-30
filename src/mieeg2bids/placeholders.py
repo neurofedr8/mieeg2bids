@@ -7,6 +7,7 @@ times are written (see the timestamp-removal requirements).
 from __future__ import annotations
 
 import json
+import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -21,20 +22,38 @@ README_TEXT = (
     "preprocessing.\n\nConverted to BIDS with mieeg2bids.\n"
 )
 CHANGES_TEXT = "1.0.0\n  - TODO: describe this release. Initial conversion with mieeg2bids.\n"
+README_SUFFIXES = ("", ".md", ".rst", ".txt")  # same rule as MNE-BIDS
 # Files the user may have edited; MNE-BIDS rewrites some of them on every write.
-PROTECTED_FILES = ("dataset_description.json", "README", "CHANGES")
-PLACEHOLDER_FILES = ("dataset_description.json", "README", "CHANGES", "participants.json")
+EDITABLE_FILES = ("dataset_description.json", "CHANGES")
+
+
+def readmes(output: Path) -> list[Path]:
+    """Existing README files, whatever their extension."""
+    return sorted(p for p in output.glob("README*") if p.suffix in README_SUFFIXES)
+
+
+def _existing(output: Path, names: tuple[str, ...]) -> list[Path]:
+    return [p for p in (*(output / n for n in names), *readmes(output)) if p.exists()]
 
 
 @contextmanager
 def preserve_existing(output: Path) -> Iterator[None]:
-    """Restore dataset-level files that existed before the run to their exact original bytes."""
-    before = {n: (output / n).read_bytes() for n in PROTECTED_FILES if (output / n).exists()}
+    """Restore dataset-level files that existed before the run to their exact original bytes.
+
+    MNE-BIDS refuses to run with several READMEs, so extra ones are set aside meanwhile.
+    """
+    extra = readmes(output)[1:]
+    if extra:
+        warnings.warn(f"Several README files; using {readmes(output)[0].name}, ignoring "
+                      f"{', '.join(p.name for p in extra)}", stacklevel=2)
+    held = {p.rename(p.with_name("." + p.name + ".held")): p for p in extra}
+    before = {p: p.read_bytes() for p in _existing(output, EDITABLE_FILES)}
     try:
         yield
     finally:
-        for name, content in before.items():
-            path = output / name
+        for tmp, orig in held.items():
+            tmp.rename(orig)
+        for path, content in before.items():
             if not path.exists() or path.read_bytes() != content:
                 path.write_bytes(content)
 
@@ -57,9 +76,8 @@ def ensure_dataset_files(output: Path, config: Config) -> None:
             data["BIDSVersion"] = info.bids_version
             description.write_text(json.dumps(data, indent=4) + "\n")
     for name, text in (("README", README_TEXT), ("CHANGES", CHANGES_TEXT)):
-        path = output / name
-        if not path.exists():
-            path.write_text(text)
+        if not (readmes(output) if name == "README" else (output / name).exists()):
+            (output / name).write_text(text)
 
 
 def describe_participant_columns(output: Path, columns: list[str]) -> None:
@@ -78,8 +96,7 @@ def describe_participant_columns(output: Path, columns: list[str]) -> None:
 def files_with_placeholders(output: Path) -> list[str]:
     """Dataset-level files that still contain the ``TODO`` marker."""
     found = []
-    for name in PLACEHOLDER_FILES:
-        path = output / name
-        if path.exists() and MARKER in path.read_text(errors="replace"):
-            found.append(name)
+    for path in _existing(output, (*EDITABLE_FILES, "participants.json")):
+        if MARKER in path.read_text(errors="replace"):
+            found.append(path.name)
     return found

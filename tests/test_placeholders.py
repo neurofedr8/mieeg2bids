@@ -111,3 +111,15 @@ def test_dry_run_creates_no_files(src, tmp_path):
     out = tmp_path / "bids"
     assert run(src, out, "--dry-run") == 0
     assert not out.exists()
+
+
+@pytest.mark.parametrize("existing", [["README.md"], ["README.txt"], ["README", "README.md"]])
+def test_existing_readme_variants_do_not_break_conversion(src, tmp_path, existing):
+    out = tmp_path / "bids"
+    out.mkdir()
+    for name in existing:
+        (out / name).write_text(f"mine {name}\n")
+    assert run(src, out) == 0
+    assert sorted(p.name for p in out.glob("README*")) == sorted(existing)
+    for name in existing:
+        assert (out / name).read_text() == f"mine {name}\n"
