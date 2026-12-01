@@ -155,6 +155,10 @@ def _convert(
             if not overwrite and manifest.unchanged(item.rel, fp, target):
                 report.outcomes.append(Outcome(item.rel, "skipped", target, "already converted"))
                 continue
+            bids_path = _bids_path(item, output)
+            if not overwrite and bids_path.copy().update(suffix=item.datatype).match():
+                report.outcomes.append(Outcome(item.rel, "skipped", target, "already exists"))
+                continue
             raw = read_recording(item.source, item.reader, item.reader_options)
             if item.retype:
                 raw.set_channel_types({
@@ -173,15 +177,15 @@ def _convert(
                 kwargs["event_id"] = event_id
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
+                # overwrite=True only lets MNE-BIDS merge into shared files (participants,
+                # scans); existing targets were skipped above and existing values restored later.
                 write_raw_bids(
-                    raw, _bids_path(item, output), overwrite=overwrite, verbose="error",
+                    raw, bids_path, overwrite=True, verbose="error",
                     readme=not readmes(output), **kwargs
                 )
-            _annotate_cerca_sidecar(raw, _bids_path(item, output))
+            _annotate_cerca_sidecar(raw, bids_path)
             manifest.record(item.rel, fp, target)
             report.outcomes.append(Outcome(item.rel, "converted", target, "; ".join(item.notes)))
-        except FileExistsError as exc:
-            report.outcomes.append(Outcome(item.rel, "skipped", target, f"exists: {exc}"))
         except ReaderError as exc:
             report.outcomes.append(Outcome(item.rel, "failed", target, str(exc)))
         except Exception as exc:  # noqa: BLE001 - one bad file must not stop the others

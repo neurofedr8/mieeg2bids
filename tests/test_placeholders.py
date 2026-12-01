@@ -123,3 +123,32 @@ def test_existing_readme_variants_do_not_break_conversion(src, tmp_path, existin
     assert sorted(p.name for p in out.glob("README*")) == sorted(existing)
     for name in existing:
         assert (out / name).read_text() == f"mine {name}\n"
+
+
+def test_eeg_is_added_next_to_existing_mri_and_keeps_its_participant_values(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    make_raw("eeg").save(src / "S01_ses01_rest_raw.fif")
+    make_raw("eeg").save(src / "S02_ses01_rest_raw.fif")
+    out = tmp_path / "bids"
+    anat = out / "sub-01" / "ses-01" / "anat"
+    anat.mkdir(parents=True)
+    (anat / "sub-01_ses-01_T1w.nii.gz").write_bytes(b"")
+    scans = out / "sub-01" / "ses-01" / "sub-01_ses-01_scans.tsv"
+    scans.write_text("filename\nanat/sub-01_ses-01_T1w.nii.gz\n")
+    (out / "participants.tsv").write_text("participant_id\tage\tsex\nsub-01\t30\tF\n")
+    mri_json = {"age": {"Description": "MRI age"}}
+    (out / "participants.json").write_text(json.dumps(mri_json))
+    regex = r"^S(?P<subject>\d+)_ses(?P<session>\d+)_(?P<task>[a-z]+)_raw\.fif$"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert main(["convert", str(src), str(out), "--regex", regex]) == 0
+        assert main(["convert", str(src), str(out), "--regex", regex]) == 0  # idempotent
+    assert list((out / "sub-01" / "ses-01" / "eeg").glob("*_eeg.json"))
+    assert list((out / "sub-02" / "ses-01" / "eeg").glob("*_eeg.json"))
+    assert "T1w" in scans.read_text() and "_eeg." in scans.read_text()
+    rows = [ln.split("\t") for ln in (out / "participants.tsv").read_text().splitlines()]
+    assert rows[0][:3] == ["participant_id", "age", "sex"]
+    assert rows[1][:3] == ["sub-01", "30", "F"]
+    assert rows[2][0] == "sub-02"
+    assert json.loads((out / "participants.json").read_text())["age"] == mri_json["age"]

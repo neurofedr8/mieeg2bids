@@ -6,6 +6,7 @@ times are written (see the timestamp-removal requirements).
 
 from __future__ import annotations
 
+import csv
 import json
 import warnings
 from collections.abc import Iterator
@@ -32,6 +33,32 @@ def readmes(output: Path) -> list[Path]:
     return sorted(p for p in output.glob("README*") if p.suffix in README_SUFFIXES)
 
 
+def _read_tsv(path: Path) -> list[dict[str, str]]:
+    if not path.exists():
+        return []
+    with path.open(newline="") as fh:
+        return list(csv.DictReader(fh, delimiter="\t"))
+
+
+def _restore_participants(output: Path, rows_before: list[dict], json_before: dict) -> None:
+    """Existing participant values (e.g. from an MRI converter) win over what this run wrote."""
+    path = output / "participants.tsv"
+    rows = _read_tsv(path)
+    if rows_before and rows:
+        old = {r["participant_id"]: r for r in rows_before}
+        for row in rows:
+            row.update({k: v for k, v in old.get(row["participant_id"], {}).items()
+                        if v not in ("n/a", "")})
+        fields = list(dict.fromkeys([*rows_before[0], *rows[0]]))
+        with path.open("w", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=fields, delimiter="\t", restval="n/a")
+            writer.writeheader()
+            writer.writerows(rows)
+    path = output / "participants.json"
+    if json_before and path.exists():
+        path.write_text(json.dumps({**json.loads(path.read_text()), **json_before}, indent=4) + "\n")
+
+
 def _existing(output: Path, names: tuple[str, ...]) -> list[Path]:
     return [p for p in (*(output / n for n in names), *readmes(output)) if p.exists()]
 
@@ -39,6 +66,8 @@ def _existing(output: Path, names: tuple[str, ...]) -> list[Path]:
 @contextmanager
 def preserve_existing(output: Path) -> Iterator[None]:
     """Restore dataset-level files that existed before the run to their exact original bytes.
+
+    The participants files are merged instead: existing values are kept, new subjects added.
 
     MNE-BIDS refuses to run with several READMEs, so extra ones are set aside meanwhile.
     """
@@ -48,9 +77,13 @@ def preserve_existing(output: Path) -> Iterator[None]:
                       f"{', '.join(p.name for p in extra)}", stacklevel=2)
     held = {p.rename(p.with_name("." + p.name + ".held")): p for p in extra}
     before = {p: p.read_bytes() for p in _existing(output, EDITABLE_FILES)}
+    rows_before = _read_tsv(output / "participants.tsv")
+    json_path = output / "participants.json"
+    json_before = json.loads(json_path.read_text()) if json_path.exists() else {}
     try:
         yield
     finally:
+        _restore_participants(output, rows_before, json_before)
         for tmp, orig in held.items():
             tmp.rename(orig)
         for path, content in before.items():
