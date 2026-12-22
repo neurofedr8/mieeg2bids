@@ -68,6 +68,26 @@ files that still contain placeholders. Edit them in place: files that already ex
 overwritten by later runs (new subjects are still appended to `participants.tsv`). Values given
 in a config file (`dataset:` section) replace the placeholders. No dates or times are written.
 
+## Anonymization
+
+`--anonymize DAYSBACK` applies MNE-BIDS anonymization: recording dates are moved `DAYSBACK` days
+into the past and subject and experimenter information in the headers is removed. Without it,
+dates and header information are kept.
+
+```bash
+mieeg2bids convert SOURCE OUTPUT --regex '...' --anonymize 40000
+```
+
+- Choose one `DAYSBACK` per dataset and keep it private: it reveals the real dates. It is not
+  stored in the output, so pass the same value on every run. BIDS recommends dates before 1925.
+- Some formats are converted (to FIF or BrainVision) because they cannot be anonymized as copies.
+- A recording already in the output that was not anonymized by this tool is reported as
+  `conflict`; `--overwrite` rewrites it.
+
+**Not covered**, so check before sharing: subject, session and task labels taken from file names,
+`participants` values from the config, values already in `participants.tsv` (they are kept),
+annotation texts, free-text comments in copied files, and files written by other tools.
+
 ## Configuration
 
 The configuration file is optional. `--regex` replaces its `rules` (the other sections still

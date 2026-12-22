@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import csv
+import re
 import shutil
 import subprocess
+import tempfile
 import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 
 import mne
@@ -82,6 +87,56 @@ def _bids_path(item: PlanItem, root: Path) -> BIDSPath:
     )
 
 
+def _recording_files(bids_path: BIDSPath, datatype: str) -> list[Path]:
+    """Data files of exactly this recording, in any format, including split parts.
+
+    Sidecar JSON files are left out: MNE-BIDS rewrites them.
+    """
+    stem = bids_path.copy().update(suffix=None, extension=None).basename
+    name = re.compile(rf"{re.escape(stem)}(_split-\d+)?_({datatype}|markers)(\.(?!json$)\w+)?")
+    folder = bids_path.directory
+    return sorted(p for p in folder.glob("*") if name.fullmatch(p.name))
+
+
+def _drop_scans_rows(bids_path: BIDSPath, removed: list[Path]) -> None:
+    session = bids_path.directory.parent
+    names = {p.relative_to(session).as_posix() for p in removed}
+    for scans in session.glob("*_scans.tsv"):
+        with scans.open(newline="", encoding="utf-8-sig") as fh:
+            reader = csv.DictReader(fh, delimiter="\t")
+            fields, rows = reader.fieldnames, list(reader)
+        kept = [r for r in rows if r["filename"] not in names]
+        if len(kept) < len(rows):
+            with scans.open("w", newline="", encoding="utf-8") as fh:
+                writer = csv.DictWriter(fh, fieldnames=fields, delimiter="\t")
+                writer.writeheader()
+                writer.writerows(kept)
+
+
+@contextmanager
+def _replacing(bids_path: BIDSPath, datatype: str) -> Iterator[None]:
+    """Remove a recording's earlier data files, so that none survives a change of format.
+
+    They are set aside while the new ones are written and put back if writing fails.
+    """
+    old = _recording_files(bids_path, datatype)
+    held = Path(tempfile.mkdtemp(prefix=".held-", dir=bids_path.root))
+    try:
+        for path in old:
+            path.rename(held / path.name)
+        yield
+    except BaseException:
+        for path in old:
+            if (held / path.name).exists():
+                if path.is_dir():
+                    shutil.rmtree(path)
+                (held / path.name).replace(path)
+        held.rmdir()
+        raise
+    _drop_scans_rows(bids_path, [p for p in old if not p.exists()])
+    shutil.rmtree(held)
+
+
 def _event_id(raw: mne.io.BaseRaw, config: Config) -> dict[str, int] | None:
     """Configured name-to-code mapping for the annotations present (events come from them)."""
     if len(raw.annotations) == 0 or not config.event_names:
@@ -138,7 +193,8 @@ def _write_participants_extras(root: Path, config: Config) -> None:
         writer.writeheader()
         writer.writerows(rows)
 def _convert(
-    items: list[PlanItem], config: Config, output: Path, *, overwrite: bool = False
+    items: list[PlanItem], config: Config, output: Path, *, overwrite: bool = False,
+    daysback: int | None = None,
 ) -> Report:
     report = Report()
     output.mkdir(parents=True, exist_ok=True)
@@ -152,11 +208,18 @@ def _convert(
         target = item.bids_rel
         try:
             fp = fingerprint(item.source)
+            bids_path = _bids_path(item, output)
+            exists = bool(bids_path.copy().update(suffix=item.datatype).match())
+            if daysback and not overwrite and exists and not manifest.anonymized(target):
+                report.outcomes.append(Outcome(
+                    item.rel, "conflict", target,
+                    "exists and was not anonymized by this tool: use --overwrite",
+                ))
+                continue
             if not overwrite and manifest.unchanged(item.rel, fp, target):
                 report.outcomes.append(Outcome(item.rel, "skipped", target, "already converted"))
                 continue
-            bids_path = _bids_path(item, output)
-            if not overwrite and bids_path.copy().update(suffix=item.datatype).match():
+            if not overwrite and exists:
                 report.outcomes.append(Outcome(item.rel, "skipped", target, "already exists"))
                 continue
             raw = read_recording(item.source, item.reader, item.reader_options)
@@ -175,7 +238,16 @@ def _convert(
                 }
             if event_id is not None:
                 kwargs["event_id"] = event_id
-            with warnings.catch_warnings():
+            notes = list(item.notes)
+            if daysback:
+                kwargs["anonymize"] = {"daysback": daysback}
+                date = raw.info["meas_date"]
+                if date is not None and (date - timedelta(days=daysback)).year >= 1925:
+                    notes.append("anonymized date is not before 1925: use a larger DAYSBACK")
+            replacing = (
+                _replacing(bids_path, item.datatype) if daysback and exists else nullcontext()
+            )
+            with replacing, warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 # overwrite=True only lets MNE-BIDS merge into shared files (participants,
                 # scans); existing targets were skipped above and existing values restored later.
@@ -184,8 +256,8 @@ def _convert(
                     readme=not readmes(output), **kwargs
                 )
             _annotate_cerca_sidecar(raw, bids_path)
-            manifest.record(item.rel, fp, target)
-            report.outcomes.append(Outcome(item.rel, "converted", target, "; ".join(item.notes)))
+            manifest.record(item.rel, fp, target, anonymized=daysback is not None)
+            report.outcomes.append(Outcome(item.rel, "converted", target, "; ".join(notes)))
         except ReaderError as exc:
             report.outcomes.append(Outcome(item.rel, "failed", target, str(exc)))
         except Exception as exc:  # noqa: BLE001 - one bad file must not stop the others
@@ -200,11 +272,12 @@ def _convert(
 
 
 def convert(
-    items: list[PlanItem], config: Config, output: Path, *, overwrite: bool = False
+    items: list[PlanItem], config: Config, output: Path, *, overwrite: bool = False,
+    daysback: int | None = None,
 ) -> Report:
     """Convert planned items; dataset-level files edited by the user are never changed."""
     with preserve_existing(output):
-        report = _convert(items, config, output, overwrite=overwrite)
+        report = _convert(items, config, output, overwrite=overwrite, daysback=daysback)
     report.placeholders = files_with_placeholders(output)
     return report
 

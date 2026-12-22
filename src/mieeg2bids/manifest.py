@@ -1,6 +1,7 @@
 """Per-recording manifest used to skip unchanged sources on re-runs.
 
-Only sizes and content hashes are stored, never timestamps.
+Only sizes and content hashes are stored, never timestamps. Entries are keyed by source path,
+or by BIDS target for anonymized recordings because source file names can identify people.
 """
 
 from __future__ import annotations
@@ -36,11 +37,21 @@ class Manifest:
             self.entries = json.loads(self.path.read_text())
 
     def unchanged(self, rel: str, fp: dict, target: str) -> bool:
-        entry = self.entries.get(rel)
+        entry = self.entries.get(rel) or self.entries.get(target)
         return bool(entry) and entry["fingerprint"] == fp and entry["target"] == target
 
-    def record(self, rel: str, fp: dict, target: str) -> None:
-        self.entries[rel] = {"fingerprint": fp, "target": target}
+    def anonymized(self, target: str) -> bool:
+        return bool(self.entries.get(target, {}).get("anonymized"))
+
+    def record(self, rel: str, fp: dict, target: str, *, anonymized: bool = False) -> None:
+        # drop earlier entries for this recording, so that no source name lingers
+        self.entries = {
+            k: v for k, v in self.entries.items() if k != rel and v["target"] != target
+        }
+        entry = {"fingerprint": fp, "target": target}
+        if anonymized:
+            entry["anonymized"] = True
+        self.entries[target if anonymized else rel] = entry
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
