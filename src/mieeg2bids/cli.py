@@ -12,6 +12,12 @@ from .datatype import IEEG_CHOICES
 from .planner import make_plan
 
 
+def _positive_int(value: str) -> int:
+    if not value.isdigit() or int(value) == 0:
+        raise argparse.ArgumentTypeError(f"must be a positive number of days, got {value!r}")
+    return int(value)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mieeg2bids", description="Convert raw EEG/MEG/iEEG recordings to BIDS."
@@ -38,6 +44,11 @@ def build_parser() -> argparse.ArgumentParser:
         "-c", "--config", type=Path,
         help="optional YAML config for participants, event names, several rules, reader "
         "options and dataset metadata; --regex replaces its rules",
+    )
+    conv.add_argument(
+        "--anonymize", type=_positive_int, metavar="DAYSBACK",
+        help="anonymize with MNE-BIDS, shifting recording dates back by DAYSBACK days; use the "
+        "same secret value for the whole dataset, large enough to give dates before 1925",
     )
     conv.add_argument("--dry-run", action="store_true",
                       help="print the planned source -> BIDS paths and write nothing")
@@ -70,7 +81,9 @@ def main(argv: list[str] | None = None) -> int:
         print(format_plan(items))
         return 0
 
-    report = convert(items, config, args.output, overwrite=args.overwrite)
+    report = convert(
+        items, config, args.output, overwrite=args.overwrite, daysback=args.anonymize
+    )
     if args.validate:
         report.validation = run_validator(args.output)
     print(report.render())
